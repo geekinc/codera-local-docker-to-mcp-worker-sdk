@@ -68,10 +68,12 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const worker = createEchoWorker({ apiUrl, token, instanceId: process.env.LDM_INSTANCE_ID || undefined });
-  worker.on("error", () => {
-    /* already logged by the SDK; a fatal error stops the worker and the process exits below */
+  let fatal = false;
+  worker.on("error", (err) => {
+    // Already logged by the SDK. A fatal error (e.g. the token was revoked) stops the worker.
+    if ((err as { fatal?: boolean }).fatal) fatal = true;
   });
-  worker.on("stopped", () => process.exit(0));
+  worker.on("stopped", () => process.exit(fatal ? 1 : 0));
   await worker.start(); // SIGTERM / SIGINT drain and exit (handleSignals default)
 }
 
