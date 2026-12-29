@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local-docker-to-mcp/schemas/v1/job-message.schema.json",
+  "title": "JobMessage",
+  "description": "The SQS message body a worker receives. See docs/WORKER_PROTOCOL.md §7.",
+  "type": "object",
+  "required": ["protocolVersion", "jobId", "workerType", "capability", "capabilityVersion", "priority", "input", "createdAt", "deadlineAt", "attempt"],
+  "properties": {
+    "protocolVersion": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "jobId": { "type": "string", "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "workerType": { "type": "string" },
+    "capability": { "type": "string" },
+    "capabilityVersion": { "type": "string" },
+    "priority": { "type": "string" },
+    "input": { "type": "object" },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "deadlineAt": { "type": "string", "format": "date-time" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "context": {
+      "type": "object",
+      "properties": {
+        "requestedBy": { "type": "string" },
+        "traceId": { "type": "string" }
+      }
+    },
+    "extensions": { "type": "object", "additionalProperties": { "type": "object" } }
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local-docker-to-mcp/schemas/v1/worker-manifest.schema.json",
+  "title": "WorkerManifest",
+  "description": "Sent by a worker to POST /v1/workers/register. See docs/WORKER_PROTOCOL.md §4. Unknown properties are allowed and ignored (tolerant reader).",
+  "type": "object",
+  "required": ["protocolVersion", "worker", "capabilities"],
+  "properties": {
+    "protocolVersion": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "worker": {
+      "type": "object",
+      "required": ["type", "instanceId", "version"],
+      "properties": {
+        "type": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,22}[a-z0-9]$", "not": { "const": "gateway" } },
+        "instanceId": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "sdk": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/capability" }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "maxConcurrentJobs": { "type": "integer", "minimum": 1, "maximum": 256, "default": 1 },
+        "maxInputBytes": { "type": "integer", "minimum": 1, "maximum": 65536, "default": 65536 }
+      }
+    },
+    "extensions": { "$ref": "#/$defs/extensions" }
+  },
+  "$defs": {
+    "extensions": {
+      "type": "object",
+      "description": "Namespaced (reverse-DNS or vendor) keys; opaque to the gateway.",
+      "additionalProperties": { "type": "object" }
+    },
+    "capability": {
+      "type": "object",
+      "required": ["name", "version", "description", "inputSchema", "execution", "effects"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,35}$" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+].*)?$" },
+        "title": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "inputSchema": {
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "object" } }
+        },
+        "outputSchema": { "type": "object" },
+        "execution": {
+          "type": "object",
+          "required": ["mode", "expectedDurationMs", "timeoutMs", "priority"],
+          "properties": {
+            "mode": { "type": "string", "description": "sync | async | auto; unknown values are treated as auto", "examples": ["sync", "async", "auto"] },
+            "expectedDurationMs": { "type": "integer", "minimum": 0 },
+            "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 86400000 },
+            "priority": { "type": "string", "description": "high | normal; unknown values are treated as normal", "examples": ["high", "normal"] },
+            "idempotent": { "type": "boolean", "default": false },
+            "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 5, "default": 3 }
+          }
+        },
+        "effects": { "type": "string", "description": "none | read | write | destructive; unknown values are treated as write", "examples": ["none", "read", "write", "destructive"] },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    }
+  }
+}
