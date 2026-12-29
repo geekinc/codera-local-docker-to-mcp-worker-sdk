@@ -1,6 +1,6 @@
 {
   "name": "@local-docker-to-mcp/worker-sdk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Worker SDK for local-docker-to-mcp: implements the worker side of Worker Protocol v1 (registration, heartbeats, SQS polling, job execution).",
   "license": "MIT",
   "type": "module",
@@ -27,6 +27,7 @@
     "dist",
     "schemas",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "sideEffects": false,
