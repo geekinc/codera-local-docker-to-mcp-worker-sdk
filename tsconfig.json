@@ -17,6 +17,7 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
+    "ignoreDeprecations": "6.0",
     "paths": {
       "@local-docker-to-mcp/worker-sdk": ["./src/index.ts"]
     }
