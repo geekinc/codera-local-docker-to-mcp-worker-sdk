@@ -70,7 +70,7 @@ export class FakeSqs implements SqsTransport {
   private rh = 0;
   maxInflightSeen = 0;
   configs: SqsTransportConfig[] = [];
-  /** manual: receives wait until a push or resolveEmpty(); timed: also return [] after the wait time. */
+  /** manual: long polls wait until a push or resolveEmpty(); timed: also return [] after the wait time. A wait of 0 always returns at once. */
   constructor(public mode: "manual" | "timed" = "manual") {}
 
   factory = (cfg: SqsTransportConfig): SqsTransport => {
@@ -133,6 +133,7 @@ export class FakeSqs implements SqsTransport {
     this.calls.push({ op: "receive", queueUrl, max, wait, at: Date.now() });
     if (signal.aborted) return Promise.reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
     if (this.visible.get(queueUrl)!.length) return Promise.resolve(this.take(queueUrl, max));
+    if (wait === 0) return Promise.resolve([]); // short poll: returns at once, as SQS does
     return new Promise((resolve, reject) => {
       const p: PendingReceive = { queueUrl, max, resolve, reject };
       if (this.mode === "timed") p.timer = setTimeout(() => this.finish(p, []), wait * 1000);

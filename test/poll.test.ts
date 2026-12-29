@@ -48,33 +48,83 @@ describe("poll loop (protocol §6)", () => {
     await waitFor(() => gw.jobs.get(jobId)!.status === "succeeded", 500);
   });
 
-  it("pauses the normal loop while the high loop's last receive returned messages", async () => {
-    const { gw, sqs, worker } = harness({}, { maxConcurrentJobs: 3 });
-    const gate = deferred();
-    worker.capability(SLOW_CAP, () => gate.promise.then(() => ({ output: {} })));
+  it("pauses the normal loop while high receives keep returning messages", async () => {
+    const { gw, sqs, worker } = harness({}, { maxConcurrentJobs: 2 });
+    const gates = new Map<string, ReturnType<typeof deferred<void>>>();
+    const gateOf = (id: string) => {
+      if (!gates.has(id)) gates.set(id, deferred<void>());
+      return gates.get(id)!;
+    };
+    worker.capability(SLOW_CAP, (_i, ctx) => gateOf(ctx.jobId).promise.then(() => ({ output: {} })));
     await worker.start();
     await waitFor(() => sqs.pendingReceives(HIGH_URL) === 1 && sqs.pendingReceives(NORMAL_URL) === 1);
 
-    const h1 = gw.job("slow", {});
-    sqs.push(HIGH_URL, h1.body);
-    await waitFor(() => sqs.receiveCalls(HIGH_URL).length === 2, 1000, "second high receive");
+    const [h1, h2, h3] = [gw.job("slow", {}), gw.job("slow", {}), gw.job("slow", {})];
+    sqs.push(HIGH_URL, h1!.body, h2!.body, h3!.body); // first receive (max 2) takes h1, h2; h3 stays
+    await waitFor(() => gw.jobs.get(h1!.jobId)!.status === "running" && gw.jobs.get(h2!.jobId)!.status === "running", 1000);
     expect((worker as any).poller.highLoopHasWork).toBe(true);
 
     // The normal long poll that was already waiting ends empty: the loop must not poll again.
     sqs.resolveEmpty(NORMAL_URL);
-    await sleep(50);
-    expect(sqs.receiveCalls(NORMAL_URL)).toHaveLength(1);
-
     const n1 = gw.job("slow", {}, { priority: "normal" });
     sqs.push(NORMAL_URL, n1.body);
     await sleep(50);
-    expect(gw.jobs.get(n1.jobId)!.status).toBe("queued");
+    expect(sqs.receiveCalls(NORMAL_URL)).toHaveLength(1);
 
-    // High's long poll comes back empty: normal resumes and picks the job up.
-    sqs.resolveEmpty(HIGH_URL);
+    // A slot frees: the high loop short-polls (wait 0), gets h3, still has work → normal stays paused.
+    gateOf(h1!.jobId).resolve();
+    await waitFor(() => gw.jobs.get(h3!.jobId)!.status === "running", 1000, "h3 started");
+    await sleep(50);
+    expect(gw.jobs.get(n1.jobId)!.status).toBe("queued");
+    expect(sqs.receiveCalls(NORMAL_URL)).toHaveLength(1);
+
+    // Next slot: the wait-0 high receive is empty → normal resumes at once.
+    gateOf(h2!.jobId).resolve();
     await waitFor(() => gw.jobs.get(n1.jobId)!.status === "running", 1000, "normal job started");
-    expect(sqs.receiveCalls(NORMAL_URL).length).toBeGreaterThanOrEqual(2);
+    const waits = sqs.receiveCalls(HIGH_URL).map((c) => c.wait);
+    expect(waits.slice(0, 3)).toEqual([20, 0, 0]);
+    for (const id of [h3!.jobId, n1.jobId]) gateOf(id).resolve();
+  });
+
+  it("after a high burst drains, the next high receive is a short poll and normal resumes without a long poll", async () => {
+    const { gw, sqs, worker } = harness({ maxLongPollSeconds: 20 }, { maxConcurrentJobs: 4 });
+    const gate = deferred();
+    worker.capability(ECHO_CAP, async (input) => {
+      await gate.promise;
+      return { output: input };
+    });
+    worker.capability(SLOW_CAP, () => ({ output: {} }));
+    await worker.start();
+    await waitFor(() => sqs.pendingReceives(HIGH_URL) === 1 && sqs.pendingReceives(NORMAL_URL) === 1);
+
+    const burst = Array.from({ length: 6 }, () => gw.job("echo", {}));
+    sqs.push(HIGH_URL, ...burst.map((j) => j.body)); // 4 admitted, 2 left in the queue
+    await waitFor(() => burst.filter((j) => gw.jobs.get(j.jobId)!.status === "running").length === 4, 1000, "4 running");
+    expect((worker as any).poller.highLoopHasWork).toBe(true);
+    // The normal poll that was already waiting ends empty, so the normal loop is now gated on high.
+    sqs.resolveEmpty(NORMAL_URL);
+    const n1 = gw.job("slow", {}, { priority: "normal" });
+    sqs.push(NORMAL_URL, n1.body);
+    await sleep(30);
+    expect(sqs.receiveCalls(NORMAL_URL)).toHaveLength(1);
+
     gate.resolve();
+    // No resolveEmpty(HIGH_URL): a long poll on the drained high queue never ends in this fake,
+    // so the normal job can only run because the drained check was a short poll.
+    await waitFor(() => burst.every((j) => gw.jobs.get(j.jobId)!.status === "succeeded"), 2000, "burst done");
+    await waitFor(() => gw.jobs.get(n1.jobId)!.status === "succeeded", 1000, "normal job done");
+
+    const high = sqs.receiveCalls(HIGH_URL);
+    expect(high[0]!.wait).toBe(20);
+    const shorts = high.filter((c) => c.wait === 0);
+    expect(shorts.length).toBeGreaterThanOrEqual(2); // one that got the rest of the burst, one that found it empty
+    // The normal receive that picked up n1 is the next cycle after the empty short poll.
+    const normalResume = sqs.receiveCalls(NORMAL_URL)[1]!;
+    expect(normalResume.at).toBeGreaterThanOrEqual(shorts.at(-1)!.at);
+    expect(normalResume.at - shorts.at(-1)!.at).toBeLessThan(100);
+    // Afterwards the high loop long-polls again.
+    await waitFor(() => sqs.pendingReceives(HIGH_URL) === 1, 1000);
+    expect(sqs.receiveCalls(HIGH_URL).at(-1)!.wait).toBe(20);
   });
 
   it("asks for at most min(10, free slots) messages and never holds more than maxConcurrentJobs", async () => {
