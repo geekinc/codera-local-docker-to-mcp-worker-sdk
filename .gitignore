@@ -1,0 +1,24 @@
+# dependencies
+node_modules/
+
+# build output (committed only on release tag commits, see README "Releases")
+dist/
+examples/*/dist/
+coverage/
+*.tsbuildinfo
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# env and secrets
+.env
+.env.*
+!.env.example
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
