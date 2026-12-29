@@ -4,6 +4,9 @@
 // WaitTimeSeconds = maxLongPollSeconds and MaxNumberOfMessages =
 // min(10, free slots).
 //   - High loop:   receives whenever there is at least one free slot.
+//                  Straight after a receive that returned messages, the next
+//                  high receive uses WaitTimeSeconds=0, so an empty high queue
+//                  is noticed at once and the normal loop resumes.
 //   - Normal loop: receives only when there is a free slot AND the high
 //                  loop's last receive returned no messages.
 //   - Admission:   received messages are admitted into free slots high first.
@@ -105,7 +108,9 @@ export class Poller {
       if (max <= 0) continue;
       let messages: SqsMessage[];
       try {
-        messages = await session.transport.receive(session.queues[priority], max, session.waitTimeSeconds, this.abort.signal);
+        // §6: after a non-empty high receive, do not long-poll: check the high queue once more at once.
+        const wait = priority === "high" && this.highHasWork ? 0 : session.waitTimeSeconds;
+        messages = await session.transport.receive(session.queues[priority], max, wait, this.abort.signal);
       } catch (err) {
         if (this.stopped) break;
         if (isAbortError(err)) continue;

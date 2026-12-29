@@ -19,10 +19,10 @@ capabilities and handlers, calls `start()`, and never writes protocol calls.
 The SDK is released as git tags. Pin a tag:
 
 ```bash
-npm i github:geekinc/codera-local-docker-to-mcp-worker-sdk#v1.0.0
+npm i github:geekinc/codera-local-docker-to-mcp-worker-sdk#v1.0.1
 ```
 
-This adds `"@local-docker-to-mcp/worker-sdk": "github:geekinc/codera-local-docker-to-mcp-worker-sdk#v1.0.0"`
+This adds `"@local-docker-to-mcp/worker-sdk": "github:geekinc/codera-local-docker-to-mcp-worker-sdk#v1.0.1"`
 to your `package.json`. Each tag carries a prebuilt `dist/`, so nothing is compiled at install time.
 
 Installing a `github:` dependency needs `git` on the machine that runs `npm install`. The
@@ -31,7 +31,7 @@ Installing a `github:` dependency needs `git` on the machine that runs `npm inst
 tag's tarball, which needs no git:
 
 ```bash
-npm i https://codeload.github.com/geekinc/codera-local-docker-to-mcp-worker-sdk/tar.gz/refs/tags/v1.0.0
+npm i https://codeload.github.com/geekinc/codera-local-docker-to-mcp-worker-sdk/tar.gz/refs/tags/v1.0.1
 ```
 
 ## Quick start
@@ -83,7 +83,7 @@ await worker.start(); // resolves once registered and polling
 ```
 
 `start()` also installs SIGTERM and SIGINT handlers. On a signal, the worker drains and the process
-exits (see [Shutdown](#shutdown)).
+exits (see [Deployment and shutdown](#deployment-and-shutdown)).
 
 A complete example with a multi-stage Dockerfile is in [`examples/echo-worker/`](examples/echo-worker/).
 
@@ -213,25 +213,46 @@ the process. Error codes:
   drain on `actions: ["drain"]`. It refreshes the AWS credentials when fewer than 5 minutes remain. On a
   `401` it stops polling and emits a fatal `error`.
 - **Polling (§6).** Two long-poll loops run at the same time, one on the high queue and one on the
-  normal queue. The normal loop pauses while the high loop's last receive returned messages. Received
-  messages are admitted high first. Any that find no free slot are released at once with visibility 0.
-  An idle worker picks up a job of either priority within about one network round trip.
+  normal queue. The normal loop pauses while the high loop's last receive returned messages. Straight
+  after a receive that returned messages, the high loop's next receive is a short poll
+  (`WaitTimeSeconds=0`). An empty high queue is therefore noticed at once, and normal jobs resume as
+  soon as a high burst is drained, without waiting for a 20 s poll. Received messages are admitted high
+  first. Any that find no free slot are released at once with visibility 0. An idle worker picks up a
+  job of either priority within about one network round trip.
 - **Jobs (§7).** `POST /start`: on `409` or `JOB_NOT_FOUND` the message is deleted and the job skipped.
   On `WORKER_NOT_FOUND` the message is kept and the worker re-registers. While the handler runs, the
   message's visibility is extended every 30 s (or every half visibility timeout, if that is shorter).
   The heartbeat keeps the 90 s lease alive.
+- **Lease transfer on re-registration (§4).** When the worker registers again, for example after a
+  `reregister` action or a `404 WORKER_NOT_FOUND`, the gateway transfers the leases of its running jobs
+  to the new `workerId`. Jobs keep running. The new worker's heartbeats keep renewing their leases, and
+  results may be posted under either ID. The SDK posts each job's progress and result under the ID that
+  started it. Nothing is needed from you. The gateway side of this ships with TASK-007. Against an older
+  gateway, a job running more than 90 s after a re-registration keeps its lease only through
+  `ctx.progress()` calls.
 - **Errors (§8).** `5xx`, `429` and network errors are retried with exponential backoff and full
   jitter, up to 30 s between tries. Other `4xx` answers are not retried.
 - **No unhandled promise rejections.** Every background task catches and logs its errors.
 - **Never logged:** tokens, AWS credentials, job inputs, job outputs.
 
-## Shutdown
+## Deployment and shutdown
+
+Checklist for a worker image:
+
+- **git in the build stage.** A `github:` dependency needs `git` where `npm install` runs, and
+  `node:*-slim` images do not include it. Run `apt-get update && apt-get install -y --no-install-recommends git ca-certificates`
+  in the build stage only, or install the tag's tarball URL (see [Install](#install)).
+- **Outbound only.** The worker calls the Worker API and SQS over HTTPS. It needs no inbound ports.
+- **Run as a non-root user**, for example `USER node`.
+- **A stable `instanceId`** (`LDM_INSTANCE_ID`, or a fixed hostname), so that a restart replaces the
+  old worker record instead of adding a new one.
+- **A stop grace period of 30 s** (see below).
 
 With `handleSignals: true` (the default), SIGTERM or SIGINT calls `stop()` and then exits with code 0.
 Give the container time to drain:
 
 - `docker run --stop-timeout 30`
-- `stop_grace_period: 30s` in Compose
+- `stop_grace_period: 30s` in Docker Compose
 - `terminationGracePeriodSeconds: 30` in Kubernetes
 
 Docker's default is 10 s. That is shorter than the 25 s drain, so Docker would kill jobs that are still
@@ -301,7 +322,7 @@ message a person can understand. Mark it `retryable: true` only for temporary pr
   from a protocol minor version. Patch releases fix bugs.
 - A new protocol major brings a new SDK major. The gateway serves both majors during a migration
   window.
-- Pin an exact tag (`#v1.0.0`). Upgrade on purpose.
+- Pin an exact tag (`#v1.0.1`). Upgrade on purpose.
 
 ## Releases
 
